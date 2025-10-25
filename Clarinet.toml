@@ -13,6 +13,10 @@ epoch = 3.1
 path = 'contracts/recall-registry.clar'
 clarity_version = 3
 epoch = 3.1
+[contracts.supply-audit-log]
+path = 'contracts/supply-audit-log.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
