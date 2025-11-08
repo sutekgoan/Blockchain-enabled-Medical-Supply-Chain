@@ -5,6 +5,7 @@
 (define-constant ERR_INVALID_TRANSITION (err u103))
 (define-constant ERR_EXPIRED (err u104))
 (define-constant ERR_INSUFFICIENT_BALANCE (err u105))
+(define-constant ERR_QUALITY_THRESHOLD (err u106))
 
 (define-data-var next-product-id uint u1)
 (define-data-var next-batch-id uint u1)
@@ -74,6 +75,17 @@
 )
 
 (define-data-var next-log-id uint u1)
+(define-data-var minimum-quality-score uint u70)
+
+(define-map batch-quality-scores
+    uint
+    {
+        score: uint,
+        violations: uint,
+        compliant-transfers: uint,
+        last-updated: uint,
+    }
+)
 
 (define-read-only (get-manufacturer (manufacturer principal))
     (map-get? manufacturers manufacturer)
@@ -113,6 +125,21 @@
 
 (define-read-only (get-next-batch-id)
     (var-get next-batch-id)
+)
+
+(define-read-only (get-batch-quality-score (batch-id uint))
+    (map-get? batch-quality-scores batch-id)
+)
+
+(define-read-only (get-minimum-quality-score)
+    (var-get minimum-quality-score)
+)
+
+(define-read-only (is-quality-compliant (batch-id uint))
+    (match (map-get? batch-quality-scores batch-id)
+        quality-info (>= (get score quality-info) (var-get minimum-quality-score))
+        true
+    )
 )
 
 (define-public (register-manufacturer
@@ -219,6 +246,12 @@
             temperature-range: temperature-range,
         })
         (var-set next-batch-id (+ batch-id u1))
+        (map-set batch-quality-scores batch-id {
+            score: u100,
+            violations: u0,
+            compliant-transfers: u0,
+            last-updated: stacks-block-height,
+        })
         (ok batch-id)
     )
 )
@@ -266,6 +299,7 @@
             verified: false,
         })
         (var-set next-log-id (+ log-id u1))
+        (try! (update-quality-score batch-id temperature humidity))
         (ok log-id)
     )
 )
@@ -348,5 +382,64 @@
     (match (map-get? product-batches batch-id)
         batch-info (some (get status batch-info))
         none
+    )
+)
+
+(define-private (update-quality-score
+        (batch-id uint)
+        (temperature int)
+        (humidity uint)
+    )
+    (let (
+            (current-quality (unwrap! (map-get? batch-quality-scores batch-id) ERR_NOT_FOUND))
+            (temp-violation (or (< temperature -20) (> temperature 25)))
+            (humidity-violation (or (< humidity u30) (> humidity u70)))
+            (is-violation (or temp-violation humidity-violation))
+            (new-violations (if is-violation
+                (+ (get violations current-quality) u1)
+                (get violations current-quality)
+            ))
+            (new-compliant (if is-violation
+                (get compliant-transfers current-quality)
+                (+ (get compliant-transfers current-quality) u1)
+            ))
+            (total-transfers (+ new-violations new-compliant))
+            (new-score (if (> total-transfers u0)
+                (/ (* (- total-transfers new-violations) u100) total-transfers)
+                u100
+            ))
+        )
+        (map-set batch-quality-scores batch-id {
+            score: new-score,
+            violations: new-violations,
+            compliant-transfers: new-compliant,
+            last-updated: stacks-block-height,
+        })
+        (ok true)
+    )
+)
+
+(define-public (set-minimum-quality-score (new-score uint))
+    (begin
+        (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+        (asserts! (<= new-score u100) ERR_INVALID_TRANSITION)
+        (var-set minimum-quality-score new-score)
+        (ok true)
+    )
+)
+
+(define-public (flag-batch-quality-violation (batch-id uint))
+    (let (
+            (batch-info (unwrap! (map-get? product-batches batch-id) ERR_NOT_FOUND))
+            (quality-info (unwrap! (map-get? batch-quality-scores batch-id) ERR_NOT_FOUND))
+        )
+        (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+        (asserts! (< (get score quality-info) (var-get minimum-quality-score))
+            ERR_QUALITY_THRESHOLD
+        )
+        (map-set product-batches batch-id
+            (merge batch-info { status: "quality-flagged" })
+        )
+        (ok true)
     )
 )

@@ -8,11 +8,14 @@
     actor: principal,
     category: uint,
     ref: (buff 32),
-    at: uint
+    at: uint,
   }
 )
 
-(define-public (record (category uint) (ref (buff 32)))
+(define-public (record
+    (category uint)
+    (ref (buff 32))
+  )
   (if (> category u0)
     (let ((id (var-get next-event-id)))
       (begin
@@ -20,7 +23,7 @@
           actor: tx-sender,
           category: category,
           ref: ref,
-          at: stacks-block-height
+          at: stacks-block-height,
         })
         (var-set next-event-id (+ id u1))
         (ok id)
@@ -36,7 +39,10 @@
 
 (define-read-only (count)
   (let ((n (var-get next-event-id)))
-    (if (> n u1) (- n u1) u0)
+    (if (> n u1)
+      (- n u1)
+      u0
+    )
   )
 )
 
